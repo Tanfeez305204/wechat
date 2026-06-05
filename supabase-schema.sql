@@ -31,6 +31,9 @@ create table if not exists public.messages (
   name text not null,
   photo_url text default '',
   text text not null check (char_length(text) <= 4000),
+  message_type text not null default 'text' check (message_type in ('text', 'image')),
+  image_url text,
+  reply_to_id uuid references public.messages(id) on delete set null,
   delivered_at timestamptz default now(),
   seen_at timestamptz,
   created_at timestamptz default now()
@@ -58,6 +61,9 @@ create table if not exists public.call_candidates (
 );
 
 alter table public.messages add column if not exists conversation_id uuid references public.conversations(id) on delete cascade;
+alter table public.messages add column if not exists message_type text not null default 'text';
+alter table public.messages add column if not exists image_url text;
+alter table public.messages add column if not exists reply_to_id uuid references public.messages(id) on delete set null;
 alter table public.calls add column if not exists conversation_id uuid references public.conversations(id) on delete cascade;
 
 create index if not exists profiles_email_idx on public.profiles(lower(email));

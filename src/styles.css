@@ -11,11 +11,21 @@
   box-sizing: border-box;
 }
 
+html,
+body,
+#root {
+  height: 100%;
+  min-height: 100%;
+  overflow: hidden;
+  width: 100%;
+}
+
 body {
   margin: 0;
   min-width: 320px;
-  min-height: 100vh;
+  min-height: 100svh;
   overflow: hidden;
+  overscroll-behavior: none;
 }
 
 button,
@@ -728,6 +738,12 @@ button:disabled {
 
 body {
   background: #e7eeee;
+  padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
+}
+
+.chat-shell,
+.chat-shell * {
+  font-family: var(--font-sans);
 }
 
 .chat-shell {
@@ -738,6 +754,7 @@ body {
   display: flex;
   flex-direction: column;
   font-family: var(--font-sans);
+  height: min(100svh, 680px);
   height: min(100dvh, 680px);
   margin: 0 auto;
   max-width: 380px;
@@ -750,6 +767,7 @@ body {
   flex-direction: column;
   height: 100%;
   min-height: 0;
+  overflow: hidden;
 }
 
 .screen.active {
@@ -842,6 +860,7 @@ body {
 }
 
 .contacts-list {
+  background: var(--color-background-primary);
   flex: 1;
   min-height: 0;
   overflow-y: auto;
@@ -861,6 +880,7 @@ body {
   cursor: pointer;
   display: flex;
   gap: 12px;
+  min-height: 68px;
   padding: 12px 16px;
   text-align: left;
   transition: background 0.15s;
@@ -929,12 +949,27 @@ body {
   font-size: 11px;
 }
 
+.unread-badge {
+  background: var(--brand-green);
+  border-radius: 10px;
+  color: #ffffff;
+  display: inline-block;
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1.45;
+  margin-top: 4px;
+  min-width: 20px;
+  padding: 1px 6px;
+  text-align: center;
+}
+
 .topbar {
   align-items: center;
   background: var(--color-background-primary);
   border-bottom: 0.5px solid var(--color-border-tertiary);
   display: flex;
   gap: 10px;
+  flex-shrink: 0;
   padding: 14px 16px;
 }
 
@@ -989,6 +1024,7 @@ body {
   flex-direction: column;
   gap: 10px;
   min-height: 0;
+  overscroll-behavior: contain;
   overflow-y: auto;
   padding: 16px 12px;
 }
@@ -1039,6 +1075,54 @@ body {
   white-space: pre-wrap;
 }
 
+.image-bubble {
+  padding: 5px;
+}
+
+.message-image {
+  border-radius: 14px;
+  display: block;
+  max-height: 260px;
+  max-width: 100%;
+  object-fit: cover;
+}
+
+.reply-preview {
+  border-left: 3px solid var(--brand-green);
+  overflow: hidden;
+}
+
+.reply-preview strong,
+.reply-preview span {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.reply-preview strong {
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.reply-preview span {
+  font-size: 12px;
+  margin-top: 2px;
+  opacity: 0.82;
+}
+
+.reply-preview.in-bubble {
+  background: rgba(255, 255, 255, 0.22);
+  border-radius: 10px;
+  margin-bottom: 6px;
+  max-width: 220px;
+  padding: 6px 8px;
+}
+
+.bubble-row.received .reply-preview.in-bubble {
+  background: var(--color-background-secondary);
+}
+
 .bubble-row.received .bubble {
   background: var(--color-background-primary);
   border: 0.5px solid var(--color-border-tertiary);
@@ -1071,6 +1155,11 @@ body {
 
 .double-tick {
   font-size: 10px;
+  white-space: nowrap;
+}
+
+.double-tick.seen {
+  color: rgba(255, 255, 255, 0.92);
 }
 
 .input-area {
@@ -1079,7 +1168,35 @@ body {
   border-top: 0.5px solid var(--color-border-tertiary);
   display: flex;
   gap: 10px;
-  padding: 10px 12px 14px;
+  flex-shrink: 0;
+  padding: 10px 12px max(14px, env(safe-area-inset-bottom));
+}
+
+.composer-reply {
+  align-items: center;
+  background: var(--color-background-primary);
+  border-top: 0.5px solid var(--color-border-tertiary);
+  display: flex;
+  gap: 10px;
+  justify-content: space-between;
+  padding: 8px 12px;
+}
+
+.composer-reply > div {
+  min-width: 0;
+}
+
+.composer-reply button {
+  align-items: center;
+  background: var(--color-background-secondary);
+  border: 0;
+  border-radius: 50%;
+  color: var(--color-text-secondary);
+  display: inline-flex;
+  flex: 0 0 auto;
+  height: 28px;
+  justify-content: center;
+  width: 28px;
 }
 
 .msg-input {
@@ -1132,6 +1249,10 @@ body {
   width: 24px;
 }
 
+.file-input {
+  display: none;
+}
+
 .notice-bar.compact {
   border-top: 0;
   font-size: 12px;
@@ -1139,10 +1260,37 @@ body {
 }
 
 @media (max-width: 520px) {
+  body {
+    padding: 0;
+  }
+
   .chat-shell {
     border: 0;
     border-radius: 0;
     box-shadow: none;
+    height: 100%;
+    height: 100svh;
+    height: 100dvh;
+    max-width: none;
+    min-height: 0;
+  }
+
+  .messages-header {
+    padding-top: max(16px, env(safe-area-inset-top));
+  }
+
+  .topbar {
+    padding-top: max(14px, env(safe-area-inset-top));
+  }
+}
+
+@media (pointer: coarse) and (max-width: 900px) {
+  .chat-shell {
+    border: 0;
+    border-radius: 0;
+    box-shadow: none;
+    height: 100%;
+    height: 100svh;
     height: 100dvh;
     max-width: none;
   }

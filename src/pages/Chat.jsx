@@ -1,4 +1,4 @@
-import { ArrowLeft, Edit3, LogOut, MoreVertical, Phone, Plus, Search, Send } from "lucide-react";
+import { ArrowLeft, Edit3, ImagePlus, LogOut, MoreVertical, Phone, Plus, Search, Send, X } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import AudioCall from "../components/AudioCall.jsx";
 import Message from "../components/Message.jsx";
@@ -30,12 +30,16 @@ export default function Chat({ user }) {
   const [activeConversationId, setActiveConversationId] = useState("");
   const [messages, setMessages] = useState([]);
   const [lastMessages, setLastMessages] = useState({});
+  const [unreadCounts, setUnreadCounts] = useState({});
   const [text, setText] = useState("");
   const [newChatEmail, setNewChatEmail] = useState("");
   const [notice, setNotice] = useState("");
   const [callOpen, setCallOpen] = useState(false);
   const [chatScreenOpen, setChatScreenOpen] = useState(false);
+  const [pageActive, setPageActive] = useState(() => document.visibilityState === "visible" && document.hasFocus());
+  const [replyTo, setReplyTo] = useState(null);
   const listRef = useRef(null);
+  const fileInputRef = useRef(null);
 
   const displayName = user.user_metadata?.full_name || user.email;
   const avatarUrl = user.user_metadata?.avatar_url || "";
@@ -57,20 +61,53 @@ export default function Chat({ user }) {
   const loadLastMessages = async (ids) => {
     if (!ids.length) {
       setLastMessages({});
+      setUnreadCounts({});
+      setReplyTo(null);
       return;
     }
 
-    const { data } = await supabase
+    const { data, error } = await supabase
       .from("messages")
-      .select("conversation_id, text, created_at, user_id")
+      .select("id, conversation_id, text, created_at, user_id, seen_at")
       .in("conversation_id", ids)
       .order("created_at", { ascending: false });
 
+    if (error) {
+      setNotice(error.message);
+      setLastMessages({});
+      setUnreadCounts({});
+      return;
+    }
+
     const next = {};
+    const unread = {};
     (data || []).forEach((message) => {
       if (!next[message.conversation_id]) next[message.conversation_id] = message;
+      if (String(message.user_id) !== String(user.id) && !message.seen_at) {
+        unread[message.conversation_id] = (unread[message.conversation_id] || 0) + 1;
+      }
     });
+
+    const { data: exactUnreadRows, error: exactUnreadError } = await supabase
+      .from("messages")
+      .select("conversation_id")
+      .in("conversation_id", ids)
+      .neq("user_id", user.id)
+      .is("seen_at", null);
+
+    if (exactUnreadError) {
+      setNotice(exactUnreadError.message);
+    } else {
+      (exactUnreadRows || []).forEach((message) => {
+        unread[message.conversation_id] = Math.max(
+          unread[message.conversation_id] || 0,
+          (exactUnreadRows || []).filter((row) => row.conversation_id === message.conversation_id).length
+        );
+      });
+    }
+
     setLastMessages(next);
+    setUnreadCounts(unread);
   };
 
   const loadConversations = async () => {
@@ -90,6 +127,7 @@ export default function Chat({ user }) {
       setConversations([]);
       setActiveConversationId("");
       setLastMessages({});
+      setUnreadCounts({});
       return;
     }
 
@@ -177,16 +215,32 @@ export default function Chat({ user }) {
   }, [messages, chatScreenOpen]);
 
   useEffect(() => {
-    const unseen = messages.filter((message) => message.user_id !== user.id && !message.seen_at);
-    unseen.forEach((message) => {
-      supabase
-        .from("messages")
-        .update({ seen_at: new Date().toISOString() })
-        .eq("id", message.id)
-        .is("seen_at", null)
-        .then(() => {});
-    });
-  }, [messages, user.id]);
+    const updatePageActive = () => {
+      setPageActive(document.visibilityState === "visible" && document.hasFocus());
+    };
+
+    window.addEventListener("focus", updatePageActive);
+    window.addEventListener("blur", updatePageActive);
+    document.addEventListener("visibilitychange", updatePageActive);
+
+    return () => {
+      window.removeEventListener("focus", updatePageActive);
+      window.removeEventListener("blur", updatePageActive);
+      document.removeEventListener("visibilitychange", updatePageActive);
+    };
+  }, []);
+
+  const markConversationSeen = () => {
+    if (!chatScreenOpen || !activeConversationId || !pageActive) return;
+
+    supabase
+      .from("messages")
+      .update({ seen_at: new Date().toISOString() })
+      .eq("conversation_id", activeConversationId)
+      .neq("user_id", user.id)
+      .is("seen_at", null)
+      .then(() => {});
+  };
 
   const startChat = async (event) => {
     event.preventDefault();
@@ -211,6 +265,7 @@ export default function Chat({ user }) {
 
   const openChat = (id) => {
     setActiveConversationId(id);
+    setReplyTo(null);
     setChatScreenOpen(true);
   };
 
@@ -220,21 +275,99 @@ export default function Chat({ user }) {
     if (!clean || !activeConversationId) return;
 
     setText("");
-    await supabase.from("messages").insert({
+    markConversationSeen();
+    const payload = {
       conversation_id: activeConversationId,
       text: clean,
+      message_type: "text",
+      image_url: null,
+      reply_to_id: replyTo?.id || null,
       user_id: user.id,
       email: user.email,
       name: displayName,
       photo_url: avatarUrl,
-      delivered_at: new Date().toISOString(),
+      delivered_at: null,
       seen_at: null
-    });
+    };
+
+    const { error } = await supabase.from("messages").insert(payload);
+
+    if (error) {
+      const legacyPayload = {
+        conversation_id: activeConversationId,
+        text: clean,
+        user_id: user.id,
+        email: user.email,
+        name: displayName,
+        photo_url: avatarUrl,
+        delivered_at: null,
+        seen_at: null
+      };
+      const { error: legacyError } = await supabase.from("messages").insert(legacyPayload);
+      if (legacyError) {
+        setText(clean);
+        setNotice(legacyError.message || "Message send nahi ho paya.");
+        return;
+      }
+      if (replyTo) {
+        setNotice("Reply save karne ke liye updated supabase-schema.sql SQL Editor me run karo.");
+      }
+    }
 
     await supabase
       .from("conversations")
       .update({ updated_at: new Date().toISOString() })
       .eq("id", activeConversationId);
+
+    setReplyTo(null);
+  };
+
+  const sendImage = async (event) => {
+    const file = event.target.files?.[0];
+    event.target.value = "";
+    if (!file || !activeConversationId) return;
+    if (!file.type.startsWith("image/")) {
+      setNotice("Sirf image file share kar sakte ho.");
+      return;
+    }
+    if (file.size > 2 * 1024 * 1024) {
+      setNotice("Image 2 MB se chhoti honi chahiye.");
+      return;
+    }
+
+    const imageUrl = await new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(reader.result);
+      reader.onerror = reject;
+      reader.readAsDataURL(file);
+    });
+
+    markConversationSeen();
+    const { error } = await supabase.from("messages").insert({
+      conversation_id: activeConversationId,
+      text: "[image]",
+      message_type: "image",
+      image_url: imageUrl,
+      reply_to_id: replyTo?.id || null,
+      user_id: user.id,
+      email: user.email,
+      name: displayName,
+      photo_url: avatarUrl,
+      delivered_at: null,
+      seen_at: null
+    });
+
+    if (error) {
+      setNotice("Image share ke liye updated supabase-schema.sql SQL Editor me run karo.");
+      return;
+    }
+
+    await supabase
+      .from("conversations")
+      .update({ updated_at: new Date().toISOString() })
+      .eq("id", activeConversationId);
+
+    setReplyTo(null);
   };
 
   return (
@@ -275,7 +408,11 @@ export default function Chat({ user }) {
             const title = other?.display_name || other?.email || "Private User";
             const short = initialsFrom(title);
             const latest = lastMessages[conversation.id];
-            const preview = latest?.text || "Tap to open private chat";
+            const preview = latest?.text === "[image]" ? "Image" : latest?.text || "Tap to open private chat";
+            const latestLooksUnread =
+              latest && String(latest.user_id) !== String(user.id) && !latest.seen_at ? 1 : 0;
+            const unreadCount = Math.max(unreadCounts[conversation.id] || 0, latestLooksUnread);
+            const unreadLabel = unreadCount > 99 ? "99+" : unreadCount;
 
             return (
               <button
@@ -290,6 +427,7 @@ export default function Chat({ user }) {
                 </span>
                 <span className="contact-meta">
                   <span className="contact-time">{formatPreviewTime(latest?.created_at || conversation.updated_at)}</span>
+                  {unreadCount ? <span className="unread-badge">{unreadLabel}</span> : null}
                 </span>
               </button>
             );
@@ -317,7 +455,10 @@ export default function Chat({ user }) {
           </div>
         </header>
 
-        <div className="chat-area" ref={listRef}>
+        <div
+          className="chat-area"
+          ref={listRef}
+        >
           <div className="date-divider">Today</div>
           {activeConversationId ? (
             messages.map((message) => (
@@ -326,6 +467,8 @@ export default function Chat({ user }) {
                 message={message}
                 mine={message.user_id === user.id}
                 otherInitials={activeInitials}
+                replyTo={messages.find((item) => item.id === message.reply_to_id)}
+                onReply={(item) => setReplyTo(item)}
               />
             ))
           ) : (
@@ -336,8 +479,23 @@ export default function Chat({ user }) {
           )}
         </div>
 
+        {replyTo ? (
+          <div className="reply-preview composer-reply">
+            <div>
+              <strong>Replying to {replyTo.user_id === user.id ? "yourself" : activeTitle}</strong>
+              <span>{replyTo.message_type === "image" ? "Image" : replyTo.text}</span>
+            </div>
+            <button type="button" onClick={() => setReplyTo(null)} aria-label="Cancel reply">
+              <X size={16} />
+            </button>
+          </div>
+        ) : null}
+
         <form className="input-area" onSubmit={sendMessage}>
-          <button type="button" className="attach-btn" aria-label="Attach">+</button>
+          <input ref={fileInputRef} className="file-input" type="file" accept="image/*" onChange={sendImage} />
+          <button type="button" className="attach-btn" aria-label="Share image" onClick={() => fileInputRef.current?.click()}>
+            <ImagePlus size={22} />
+          </button>
           <input
             className="msg-input"
             value={text}
